@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SmartFlow - واجهة المخزون الذكية</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .card { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); width: 100%; max-width: 450px; }
+        h2 { color: #1a73e8; text-align: center; margin-bottom: 10px; }
+        .staff-info { text-align: center; color: #5f6368; font-size: 13px; margin-bottom: 20px; border-bottom: 1px dotted #ccc; padding-bottom: 10px; }
+        label { display: block; margin-top: 15px; font-weight: 600; color: #333; }
+        input { width: 100%; padding: 12px; margin-top: 8px; border: 2px solid #dfe1e5; border-radius: 8px; box-sizing: border-box; font-size: 15px; }
+        .readonly-field { background-color: #e9ecef; cursor: not-allowed; color: #495057; font-weight: bold; }
+        .btn-camera { background-color: #1a73e8; color: white; padding: 12px; width: 100%; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; margin-bottom: 15px; }
+        .btn-submit { width: 100%; padding: 15px; background-color: #34a853; color: white; border: none; border-radius: 8px; margin-top: 25px; cursor: pointer; font-size: 18px; font-weight: bold; transition: 0.3s; }
+        #reader { width: 100%; border-radius: 10px; margin-bottom: 15px; display: none; overflow: hidden; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>📦 نظام SmartFlow</h2>
+    <div class="staff-info">الموظف: <strong>أبو أحمد</strong> | آخر دخول: <span id="logTime">جاري التحديث...</span></div>
+
+    <button class="btn-camera" onclick="startScanning()">📸 مسح باركود المنتج</button>
+    <div id="reader"></div>
+
+    <form id="inventoryForm">
+        <label>الرقم التسلسلي (ID):</label>
+        <input type="text" id="serialNumber" required readonly class="readonly-field">
+
+        <label>اسم الصنف (القاموس):</label>
+        <input type="text" id="itemName" readonly class="readonly-field">
+
+        <label>القسم:</label>
+        <input type="text" id="categoryDisplay" readonly class="readonly-field">
+
+        <label>الكمية المضافة للمخزون:</label>
+        <input type="number" id="quantity" placeholder="أدخل عدد القطع" min="1" required>
+
+        <button type="submit" class="btn-submit">حفظ وتوثيق العملية ✅</button>
+    </form>
+</div>
+
+
+<script type="module">
+    // أضفنا serverTimestamp و addDoc هنا لأنها كانت ناقصة في الكود اللي أرسلتيه
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-app.js";
+    import { 
+        getFirestore, doc, updateDoc, getDoc, 
+        addDoc, collection, serverTimestamp 
+    } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyDpcC19rBalRZthRuXnG1ZrqFp5ESusi0Q",
+        authDomain: "chocola-shop.firebaseapp.com",
+        projectId: "chocola-shop",
+        storageBucket: "chocola-shop.firebasestorage.app",
+        messagingSenderId: "646662470531",
+        appId: "1:646662470531:web:785c7a73df9f4c4ee214b6"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const html5QrCode = new Html5Qrcode("reader");
+
+    window.startScanning = function() {
+        // تفريغ الحقول القديمة قبل البدء بمسح جديد لضمان الدقة
+        document.getElementById('inventoryForm').reset();
+        document.getElementById('reader').style.display = 'block';
+        
+        html5QrCode.start(
+            { facingMode: "environment" }, 
+            { fps: 10, qrbox: 250 }, 
+            onScanSuccess
+        ).catch(err => alert("الكاميرا لا تعمل: " + err));
+    };
+
+    async function onScanSuccess(decodedText) {
+        document.getElementById('serialNumber').value = decodedText;
+        
+        try {
+            // البحث عن المنتج في مجموعة products باستخدام الرقم التسلسلي كـ ID
+            const productRef = doc(db, "products", decodedText);
+            const snap = await getDoc(productRef);
+
+            if (snap.exists()) {
+                const data = snap.data();
+                document.getElementById('itemName').value = data.name; 
+                document.getElementById('categoryDisplay').value = data.category;
+                
+                // تنبيه بسيط للموظف ثم التركيز على خانة الكمية
+                console.log("تم العثور على المنتج:", data.name);
+                document.getElementById('quantity').focus();
+            } else {
+                alert("⚠️ هذا الباركود (" + decodedText + ") غير مسجل في النظام!");
+            }
+        } catch (e) { 
+            console.error(e);
+            alert("خطأ في الاتصال بقاعدة البيانات!"); 
+        }
+        
+        stopScanner();
+    }
+
+    function stopScanner() {
+        html5QrCode.stop().then(() => {
+            document.getElementById('reader').style.display = 'none';
+        });
+    }
+
+    document.getElementById('inventoryForm').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const serial = document.getElementById('serialNumber').value;
+        const addedQty = parseInt(document.getElementById('quantity').value);
+        const name = document.getElementById('itemName').value;
+
+        if(!serial) { alert("يرجى مسح الباركود أولاً"); return; }
+
+        try {
+            const productRef = doc(db, "products", serial);
+            const snap = await getDoc(productRef);
+            
+            if (snap.exists()) {
+                const currentStock = snap.data().stock || 0;
+
+                // 1. تحديث المخزون الفعلي
+                await updateDoc(productRef, {
+                    stock: currentStock + addedQty,
+                    updateTime: serverTimestamp() 
+                });
+
+                // 2. تسجيل السجل (Log) للتوثيق باسم أبو أحمد والتاريخ
+                await addDoc(collection(db, "inventory_logs"), {
+                    staff: "Abu Ahmed",
+                    action: "Stock Inbound",
+                    productID: serial,
+                    productName: name,
+                    amountAdded: addedQty,
+                    timestamp: serverTimestamp() 
+                });
+
+                alert(`🚀 تم الحفظ! المخزون الحالي لـ ${name} أصبح: ${currentStock + addedQty}`);
+                this.reset();
+            }
+        } catch (e) { 
+            console.error(e); 
+            alert("فشلت عملية الحفظ، تأكد من اتصال الإنترنت."); 
+        }
+    });
+
+    document.getElementById('logTime').innerText = new Date().toLocaleTimeString('ar-SA');
+</script>
+</body>
+</html>
